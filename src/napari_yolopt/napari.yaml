@@ -6,31 +6,12 @@ visibility: public
 # categories: []
 contributions:
   commands:
-    - id: napari-yolopt.make_container_widget
-      python_name: napari_yolopt:ImageThreshold
-      title: Make threshold Container widget
-    - id: napari-yolopt.make_magic_widget
-      python_name: napari_yolopt:threshold_magic_widget
-      title: Make threshold magic widget
-    - id: napari-yolopt.make_function_widget
-      python_name: napari_yolopt:threshold_autogenerate_widget
-      title: Make threshold function widget
-    - id: napari-yolopt.make_qwidget
-      python_name: napari_yolopt:ExampleQWidget
-      title: Make example QWidget
+    - id: napari-yolopt.make_yolo_widget
+      python_name: napari_yolopt:YoloOptWidget
+      title: YOLO batch detection widget
   widgets:
-    - command: napari-yolopt.make_container_widget
-      display_name: Container Threshold
-    - command: napari-yolopt.make_magic_widget
-      display_name: Magic Threshold
-    - command: napari-yolopt.make_function_widget
-      autogenerate: true
-      display_name: Autogenerate Threshold
-    - command: napari-yolopt.make_qwidget
-      display_name: Example QWidget
+    - command: napari-yolopt.make_yolo_widget
+      display_name: YOLO Batch Detector
   menus:
     napari/layers/segment:
-      - command: napari-yolopt.make_container_widget
-      - command: napari-yolopt.make_magic_widget
-      - command: napari-yolopt.make_function_widget
-      - command: napari-yolopt.make_qwidget
+      - command: napari-yolopt.make_yolo_widget
