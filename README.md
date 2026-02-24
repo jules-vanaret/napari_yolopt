@@ -9,19 +9,12 @@
 [![npe2](https://img.shields.io/badge/plugin-npe2-blue?link=https://napari.org/stable/plugins/index.html)](https://napari.org/stable/plugins/index.html)
 [![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-purple.json)](https://github.com/copier-org/copier)
 
-Detect overlapping Pt particles using Yolo
+Detect overlapping Platinum particles using Yolo
 
 ----------------------------------
 
 This [napari] plugin was generated with [copier] using the [napari-plugin-template] (None).
 
-<!--
-Don't miss the full getting started guide to set up your new package:
-https://github.com/napari/napari-plugin-template#getting-started
-
-and review the napari docs for plugin developers:
-https://napari.org/stable/plugins/index.html
--->
 
 ## Installation
 
@@ -31,25 +24,8 @@ You can install `napari-yolopt` via [pip]:
 pip install napari-yolopt
 ```
 
-If napari is not already installed, you can install `napari-yolopt` with napari and Qt via:
+or via the Napari plugin manager under Napari -> Plugins -> Install/Uninstall Packages.
 
-```
-pip install "napari-yolopt[all]"
-```
-
-
-To install latest development version :
-
-```
-pip install git+https://github.com/jules-vanaret/napari-yolopt.git
-```
-
-
-
-## Contributing
-
-Contributions are very welcome. Tests can be run with [tox], please ensure
-the coverage at least stays the same before you submit a pull request.
 
 ## License
 
