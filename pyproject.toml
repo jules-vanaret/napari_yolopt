@@ -78,7 +78,8 @@ where = ["src"]
 
 [tool.setuptools_scm]
 write_to = "src/napari_yolopt/_version.py"
-fallback_version = "0.0.1+nogit"
+fallback_version = "0.0.1"
+local_scheme = "no-local-version"
 
 [tool.pytest.ini_options]
 minversion = "6.0"
