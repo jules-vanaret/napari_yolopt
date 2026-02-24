@@ -436,9 +436,11 @@ class YoloOptWidget(QWidget):
         self._clear_prediction_and_filters_layers()
 
         self._ensure_image_layer(image)
+        self._ensure_filters_layer()
         self.status_label.setText(
             f"Loaded {self._formatted_image_name(os.path.basename(image_path))}"
         )
+        self.viewer.reset_view()
         if not self._model_path:
             return
         self._load_polygons(image_path)
@@ -464,6 +466,20 @@ class YoloOptWidget(QWidget):
             self.viewer.layers[IMAGE_LAYER_NAME].data = image
         else:
             self.viewer.add_image(image, name=IMAGE_LAYER_NAME)
+
+    def _ensure_filters_layer(self) -> None:
+        if FILTERS_LAYER_NAME in self.viewer.layers:
+            return
+        layer = self.viewer.add_shapes(
+            [],
+            name=FILTERS_LAYER_NAME,
+            shape_type="polygon",
+            edge_color="yellow",
+            face_color="transparent",
+            edge_width=3,
+        )
+        if not self._shapes_connected:
+            self._connect_shape_events()
 
     def _load_params_for_image(self, image_path: str) -> None:
         if not self._folder_path:
@@ -746,6 +762,7 @@ class YoloOptWidget(QWidget):
         image_path = self._image_paths[self._current_index]
         image = load_image(image_path)
         self.status_label.setText("Updating predictions")
+        self._ensure_filters_layer()
         self._start_prediction_for_image(image, image_path, force_predict=True)
 
     def _cancel_prediction(self) -> None:
