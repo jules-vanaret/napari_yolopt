@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import os
+import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -100,6 +101,9 @@ class YoloOptWidget(QWidget):
         self._prediction_worker = None
         self._prediction_job_id = 0
         self._prediction_cancel = threading.Event()
+        self._batch_worker = None
+        self._batch_running = False
+        self._batch_cancel = threading.Event()
 
         self._build_ui()
 
@@ -107,7 +111,7 @@ class YoloOptWidget(QWidget):
         main_layout = QVBoxLayout()
         tooltip_text = TOOLTIP_TEXT
 
-        folder_group = QGroupBox("Folder")
+        self.folder_group = QGroupBox("Folder")
         folder_layout = QHBoxLayout()
         self.folder_line = QLineEdit()
         self.folder_line.setPlaceholderText("Select folder...")
@@ -115,10 +119,10 @@ class YoloOptWidget(QWidget):
         self.folder_button.clicked.connect(self._select_folder)
         folder_layout.addWidget(self.folder_line)
         folder_layout.addWidget(self.folder_button)
-        folder_group.setLayout(folder_layout)
-        main_layout.addWidget(folder_group)
+        self.folder_group.setLayout(folder_layout)
+        main_layout.addWidget(self.folder_group)
 
-        model_group = QGroupBox("Model")
+        self.model_group = QGroupBox("Model")
         model_layout = QHBoxLayout()
         self.model_line = QLineEdit()
         self.model_line.setPlaceholderText("Select model .pt...")
@@ -127,10 +131,10 @@ class YoloOptWidget(QWidget):
         self.model_button.clicked.connect(self._select_model_path)
         model_layout.addWidget(self.model_line)
         model_layout.addWidget(self.model_button)
-        model_group.setLayout(model_layout)
-        main_layout.addWidget(model_group)
+        self.model_group.setLayout(model_layout)
+        main_layout.addWidget(self.model_group)
 
-        images_group = QGroupBox("Images")
+        self.images_group = QGroupBox("Images")
         images_layout = QVBoxLayout()
         self.image_list = QListWidget()
         self.image_list.setSizePolicy(
@@ -139,13 +143,13 @@ class YoloOptWidget(QWidget):
         self.image_list.setMaximumHeight(200)
         self.image_list.itemClicked.connect(self._on_image_selected)
         images_layout.addWidget(self.image_list)
-        images_group.setLayout(images_layout)
-        main_layout.addWidget(images_group)
+        self.images_group.setLayout(images_layout)
+        main_layout.addWidget(self.images_group)
 
-        params_group = QGroupBox("Parameters")
+        self.params_group = QGroupBox("Parameters")
         params_layout = QVBoxLayout()
 
-        pred_group = QGroupBox("Multiscale prediction")
+        self.pred_group = QGroupBox("Multiscale prediction")
         pred_layout = QVBoxLayout()
 
         scale_layout = QHBoxLayout()
@@ -182,10 +186,10 @@ class YoloOptWidget(QWidget):
         iou_layout.addWidget(self.iou_spin)
         pred_layout.addLayout(iou_layout)
 
-        pred_group.setLayout(pred_layout)
-        params_layout.addWidget(pred_group)
+        self.pred_group.setLayout(pred_layout)
+        params_layout.addWidget(self.pred_group)
 
-        fusion_group = QGroupBox("Multiangle fusion")
+        self.fusion_group = QGroupBox("Multiangle fusion")
         fusion_layout = QVBoxLayout()
 
         num_angles_layout = QHBoxLayout()
@@ -242,28 +246,45 @@ class YoloOptWidget(QWidget):
         n_jobs_layout.addWidget(self.n_jobs_label)
         fusion_layout.addLayout(n_jobs_layout)
 
-        fusion_group.setLayout(fusion_layout)
-        params_layout.addWidget(fusion_group)
+        self.fusion_group.setLayout(fusion_layout)
+        params_layout.addWidget(self.fusion_group)
 
-        params_group.setLayout(params_layout)
-        main_layout.addWidget(params_group)
+        self.batch_predict_button = QPushButton("Precompute predictions")
+        self.batch_predict_button.clicked.connect(
+            self._on_batch_predict_clicked
+        )
+        params_layout.addWidget(self.batch_predict_button)
 
-        filters_group = QGroupBox("Behavior of polygons in 'filters' layer")
-        filters_layout = QHBoxLayout()
+        self.params_group.setLayout(params_layout)
+        main_layout.addWidget(self.params_group)
+
+        self.filters_group = QGroupBox(
+            "Behavior of polygons in 'filters' layer"
+        )
+        filters_layout = QVBoxLayout()
         self.exclude_checkbox = QCheckBox("Exclude polygons")
         filters_layout.addWidget(self.exclude_checkbox)
-        filters_group.setLayout(filters_layout)
+        self.filter_selected_button = QPushButton(
+            "Apply to selected detections"
+        )
+        self.filter_selected_button.clicked.connect(
+            self._add_filters_for_selected_detections
+        )
+        filters_layout.addWidget(self.filter_selected_button)
+        self.filters_group.setLayout(filters_layout)
 
-        main_layout.addWidget(filters_group)
+        main_layout.addWidget(self.filters_group)
 
         action_layout = QHBoxLayout()
-        self.validate_button = QPushButton("Validate/move to next \u27a4")
+        self.validate_button = QPushButton("Validate/go to next \u27a4")
         self.validate_button.clicked.connect(self._validate_and_next)
         action_layout.addWidget(self.validate_button)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setMinimumWidth(160)
         action_layout.addWidget(self.progress_bar)
         self.status_label = QLabel("Ready")
         self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -461,6 +482,47 @@ class YoloOptWidget(QWidget):
             layer = self.viewer.layers[FILTERS_LAYER_NAME]
             layer.data = []
 
+    def _add_filters_for_selected_detections(self) -> None:
+        if DETECTIONS_LAYER_NAME not in self.viewer.layers:
+            return
+        detections_layer = self.viewer.layers[DETECTIONS_LAYER_NAME]
+        selected = getattr(detections_layer, "selected_data", set())
+        if not selected:
+            return
+
+        self._ensure_filters_layer()
+        filters_layer = self.viewer.layers[FILTERS_LAYER_NAME]
+
+        polygons = list(detections_layer.data)
+        selected_indices = sorted(selected)
+        selected_polys = [polygons[i] for i in selected_indices]
+
+        centroids = polygons_centroids(selected_polys)
+        half_size = 1.0
+        new_shapes = []
+        for y, x in centroids:
+            new_shapes.append(
+                np.asarray(
+                    [
+                        [y - half_size, x - half_size],
+                        [y - half_size, x + half_size],
+                        [y + half_size, x + half_size],
+                        [y + half_size, x - half_size],
+                    ],
+                    dtype=np.float32,
+                )
+            )
+
+        existing_shapes = list(filters_layer.data)
+        filters_layer.data = existing_shapes + new_shapes
+
+        if not isinstance(filters_layer.shape_type, str):
+            filters_layer.shape_type = list(filters_layer.shape_type) + [
+                "polygon"
+            ] * len(new_shapes)
+
+        self._update_inclusion_colors()
+
     def _ensure_image_layer(self, image: np.ndarray) -> None:
         if IMAGE_LAYER_NAME in self.viewer.layers:
             self.viewer.layers[IMAGE_LAYER_NAME].data = image
@@ -625,6 +687,8 @@ class YoloOptWidget(QWidget):
     def _start_prediction_for_image(
         self, image: np.ndarray, image_path: str, force_predict: bool = False
     ) -> None:
+        if self._batch_running:
+            return
         if not self._folder_path or not self._model_path:
             return
         if not force_predict and self._load_cached_predictions(image_path):
@@ -730,6 +794,8 @@ class YoloOptWidget(QWidget):
         def _on_returned(result):
             if job_id != self._prediction_job_id:
                 return
+            if self._batch_running:
+                return
             self.progress_bar.setVisible(False)
             if result.get("cancelled"):
                 return
@@ -747,12 +813,207 @@ class YoloOptWidget(QWidget):
         def _on_finished():
             if job_id != self._prediction_job_id:
                 return
+            if self._batch_running:
+                return
             self.progress_bar.setVisible(False)
 
         worker.yielded.connect(_on_yielded)
         worker.returned.connect(_on_returned)
         worker.finished.connect(_on_finished)
         worker.start()
+
+    def _on_batch_predict_clicked(self) -> None:
+        if self._batch_running:
+            self._batch_cancel.set()
+            self.status_label.setText("Stopping batch prediction...")
+            return
+        self._start_batch_prediction()
+
+    def _start_batch_prediction(self) -> None:
+        if not self._folder_path or not self._model_path:
+            return
+        if not self._image_paths:
+            return
+
+        ensure_analysis_folder(self._folder_path)
+
+        self._cancel_prediction()
+        self._batch_running = True
+        self._batch_cancel.clear()
+        self._set_ui_enabled(False)
+        self.batch_predict_button.setEnabled(True)
+        self.batch_predict_button.setText("Stop precompute")
+
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, len(self._image_paths))
+        self.progress_bar.setValue(0)
+        self._batch_start_time = time.time()
+        self.status_label.setText("0/0 it | 0s \u27a4 0s")
+
+        @thread_worker
+        def _worker():
+            if self._model is None:
+                self._model = load_model(self._model_path)
+
+            num_angles = self.num_angles_spin.value()
+            if num_angles == 1:
+                angles = [0.0]
+            elif num_angles == 2:
+                angles = [0.0, 45.0]
+            else:
+                angles = np.linspace(0.0, 90.0, num_angles).tolist()
+
+            completed = 0
+            for image_path in self._image_paths:
+                if self._batch_cancel.is_set():
+                    return {"cancelled": True}
+
+                if self._prediction_params_match(image_path):
+                    detections_path = detections_polygons_csv_path(
+                        self._folder_path, image_path
+                    )
+                    if os.path.exists(detections_path):
+                        completed += 1
+                        yield completed
+                        continue
+
+                image = load_image(image_path)
+                img_uint8 = _to_uint8(image)
+                polygons_by_angle = {}
+
+                if self.n_jobs_slider.value() > 1:
+                    with ThreadPoolExecutor(
+                        max_workers=self.n_jobs_slider.value()
+                    ) as executor:
+                        futures = {
+                            executor.submit(
+                                _predict_for_angle_serial,
+                                angle,
+                                img_uint8,
+                                self._model,
+                                self.scales_range.value()[0] / 10.0,
+                                self.scales_range.value()[1] / 10.0,
+                                self.num_scales_spin.value(),
+                                self.iou_spin.value(),
+                            ): angle
+                            for angle in angles
+                        }
+                        for future in as_completed(futures):
+                            if self._batch_cancel.is_set():
+                                for pending in futures:
+                                    pending.cancel()
+                                return {"cancelled": True}
+                            angle = futures[future]
+                            polygons, _scores = future.result()
+                            polygons_by_angle[angle] = polygons
+                else:
+                    for angle in angles:
+                        if self._batch_cancel.is_set():
+                            return {"cancelled": True}
+                        polygons, _scores = _predict_for_angle_serial(
+                            angle,
+                            img_uint8,
+                            self._model,
+                            self.scales_range.value()[0] / 10.0,
+                            self.scales_range.value()[1] / 10.0,
+                            self.num_scales_spin.value(),
+                            self.iou_spin.value(),
+                        )
+                        polygons_by_angle[angle] = polygons
+
+                ordered_polys = [polygons_by_angle[a] for a in angles]
+                fused_polys, fused_areas = fuse_rotated_polygons(
+                    ordered_polys,
+                    max_dist=self.fuse_max_dist_spin.value(),
+                    hyp_tau=self.fuse_hyp_tau_spin.value(),
+                    min_support=self.fuse_min_support_spin.value(),
+                    nms_iou=self.iou_spin.value(),
+                )
+                boxes = polygons_to_boxes(fused_polys)
+
+                detections_path = detections_polygons_csv_path(
+                    self._folder_path, image_path
+                )
+                save_polygons_csv(
+                    detections_path,
+                    fused_polys,
+                    ["polygon"] * len(fused_polys),
+                )
+                save_boxes_csv(
+                    boxes_csv_path(self._folder_path, image_path), boxes
+                )
+                params = {
+                    "version": PARAMS_VERSION,
+                    "image_name": os.path.basename(image_path),
+                    **self._prediction_params(),
+                    "n_jobs": self.n_jobs_slider.value(),
+                    "exclude_mode": self.exclude_checkbox.isChecked(),
+                    "pixel_size_m": self._pixel_size_m,
+                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                }
+                write_params_json(
+                    params_json_path(self._folder_path, image_path), params
+                )
+
+                completed += 1
+                yield completed
+
+            return {"cancelled": False}
+
+        worker = _worker()
+        self._batch_worker = worker
+
+        def _on_yielded(progress):
+            if isinstance(progress, int):
+                self.progress_bar.setValue(progress)
+                elapsed = max(1e-6, time.time() - self._batch_start_time)
+                rate = progress / elapsed
+                remaining = (
+                    (len(self._image_paths) - progress) / rate
+                    if rate > 0
+                    else float("inf")
+                )
+                self.status_label.setText(
+                    f"{progress}/{len(self._image_paths)} it | "
+                    f"{int(elapsed)}s \u27a4 {int(remaining)}s"
+                )
+
+        def _on_returned(result):
+            cancelled = result.get("cancelled", False)
+            if cancelled:
+                self.status_label.setText("Batch prediction stopped")
+            else:
+                self.status_label.setText("Batch prediction complete")
+            self._finish_batch_prediction()
+
+        def _on_finished():
+            if self._batch_running:
+                self._finish_batch_prediction()
+
+        worker.yielded.connect(_on_yielded)
+        worker.returned.connect(_on_returned)
+        worker.finished.connect(_on_finished)
+        worker.start()
+
+    def _finish_batch_prediction(self) -> None:
+        self._batch_running = False
+        self._batch_cancel.set()
+        self.progress_bar.setVisible(False)
+        self.batch_predict_button.setText("(Optional) precompute predictions")
+        self._set_ui_enabled(True)
+        self._populate_image_list()
+
+    def _set_ui_enabled(self, enabled: bool) -> None:
+        self.folder_group.setEnabled(enabled)
+        self.model_group.setEnabled(enabled)
+        self.images_group.setEnabled(enabled)
+        self.filters_group.setEnabled(enabled)
+        self.validate_button.setEnabled(enabled)
+        self.exclude_checkbox.setEnabled(enabled)
+        self.filter_selected_button.setEnabled(enabled)
+        self.pred_group.setEnabled(enabled)
+        self.fusion_group.setEnabled(enabled)
+        self.batch_predict_button.setEnabled(True)
 
     def _rerun_prediction_for_current_image(self) -> None:
         if self._folder_path is None or self._current_index is None:
