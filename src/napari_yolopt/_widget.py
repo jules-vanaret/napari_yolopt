@@ -98,6 +98,9 @@ class YoloOptWidget(QWidget):
         self._included_mask: np.ndarray = np.zeros((0,), dtype=bool)
         self._shapes_connected = False
         self._pixel_size_m: Optional[float] = None
+        self._exclude_border_enabled = False
+        self._border_excluded_mask: Optional[np.ndarray] = None
+        self._current_image_shape: Optional[tuple[int, int]] = None
         self._prediction_worker = None
         self._prediction_job_id = 0
         self._prediction_cancel = threading.Event()
@@ -271,6 +274,12 @@ class YoloOptWidget(QWidget):
             self._add_filters_for_selected_detections
         )
         filters_layout.addWidget(self.filter_selected_button)
+        self.exclude_border_button = QPushButton("Exclude border detections")
+        self.exclude_border_button.setCheckable(True)
+        self.exclude_border_button.clicked.connect(
+            self._on_exclude_border_clicked
+        )
+        filters_layout.addWidget(self.exclude_border_button)
         self.filters_group.setLayout(filters_layout)
 
         main_layout.addWidget(self.filters_group)
@@ -451,10 +460,13 @@ class YoloOptWidget(QWidget):
             return
         self._current_index = index
         image_path = self._image_paths[index]
+        self._load_params_for_image(image_path)
         image = load_image(image_path)
+        self._current_image_shape = image.shape[:2]
 
         self._cancel_prediction()
         self._clear_prediction_and_filters_layers()
+        self._reset_border_mask()
 
         self._ensure_image_layer(image)
         self._ensure_filters_layer()
@@ -481,6 +493,61 @@ class YoloOptWidget(QWidget):
         if FILTERS_LAYER_NAME in self.viewer.layers:
             layer = self.viewer.layers[FILTERS_LAYER_NAME]
             layer.data = []
+
+    def _reset_border_mask(self) -> None:
+        self._border_excluded_mask = None
+
+    def _on_exclude_border_clicked(self) -> None:
+        self._exclude_border_enabled = self.exclude_border_button.isChecked()
+        self._reset_border_mask()
+        self._update_inclusion_colors()
+
+    def _compute_border_exclusion_mask(self) -> np.ndarray:
+        if self._current_image_shape is None:
+            return np.zeros((len(self._boxes),), dtype=bool)
+        height, width = self._current_image_shape
+        border = 2.0
+
+        if self._detections_polygons:
+            mask = []
+            for poly in self._detections_polygons:
+                poly = np.asarray(poly)
+                ys = poly[:, 0]
+                xs = poly[:, 1]
+                outside = (
+                    (ys < 0)
+                    | (ys > (height - 1))
+                    | (xs < 0)
+                    | (xs > (width - 1))
+                )
+                near_border = (
+                    (ys < border)
+                    | (ys > (height - 1 - border))
+                    | (xs < border)
+                    | (xs > (width - 1 - border))
+                )
+                mask.append(bool(np.any(outside | near_border)))
+            return np.asarray(mask, dtype=bool)
+
+        if self._boxes.size == 0:
+            return np.zeros((0,), dtype=bool)
+        x_min = self._boxes[:, 0]
+        y_min = self._boxes[:, 1]
+        x_max = self._boxes[:, 2]
+        y_max = self._boxes[:, 3]
+        outside = (
+            (x_min < 0)
+            | (y_min < 0)
+            | (x_max > (width - 1))
+            | (y_max > (height - 1))
+        )
+        near_border = (
+            (x_min < border)
+            | (y_min < border)
+            | (x_max > (width - 1 - border))
+            | (y_max > (height - 1 - border))
+        )
+        return outside | near_border
 
     def _add_filters_for_selected_detections(self) -> None:
         if DETECTIONS_LAYER_NAME not in self.viewer.layers:
@@ -584,6 +651,12 @@ class YoloOptWidget(QWidget):
         pixel_size_m = params.get("pixel_size_m")
         if pixel_size_m is not None:
             self._pixel_size_m = float(pixel_size_m)
+        exclude_border = params.get("exclude_border")
+        self._exclude_border_enabled = (
+            bool(exclude_border) if exclude_border is not None else False
+        )
+        self.exclude_border_button.setChecked(self._exclude_border_enabled)
+        self._reset_border_mask()
 
     def _prediction_params(self) -> dict:
         return {
@@ -638,6 +711,7 @@ class YoloOptWidget(QWidget):
                 self._detections_areas_px = (x_max - x_min) * (y_max - y_min)
             else:
                 self._detections_areas_px = np.zeros((0,), dtype=np.float32)
+            self._reset_border_mask()
             self._update_detections_layer(self._detections_polygons)
             return True
         if os.path.exists(boxes_path):
@@ -652,6 +726,7 @@ class YoloOptWidget(QWidget):
                 self._detections_areas_px = (x_max - x_min) * (y_max - y_min)
             else:
                 self._detections_areas_px = np.zeros((0,), dtype=np.float32)
+            self._reset_border_mask()
             self._update_detections_layer(self._detections_polygons)
             return True
         return False
@@ -677,6 +752,7 @@ class YoloOptWidget(QWidget):
             **self._prediction_params(),
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
+            "exclude_border": self._exclude_border_enabled,
             "pixel_size_m": self._pixel_size_m,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
         }
@@ -803,6 +879,7 @@ class YoloOptWidget(QWidget):
             self._detections_areas_px = result["areas"]
             self._boxes = polygons_to_boxes(self._detections_polygons)
             self._scores = np.zeros((len(self._boxes),), dtype=np.float32)
+            self._reset_border_mask()
             self._update_detections_layer(self._detections_polygons)
             self._update_inclusion_colors()
             self._save_prediction_results(image_path)
@@ -948,6 +1025,7 @@ class YoloOptWidget(QWidget):
                     **self._prediction_params(),
                     "n_jobs": self.n_jobs_slider.value(),
                     "exclude_mode": self.exclude_checkbox.isChecked(),
+                    "exclude_border": self._exclude_border_enabled,
                     "pixel_size_m": self._pixel_size_m,
                     "timestamp": datetime.now().isoformat(timespec="seconds"),
                 }
@@ -1140,6 +1218,15 @@ class YoloOptWidget(QWidget):
                 shape_types,
                 self.exclude_checkbox.isChecked(),
             )
+        if self._exclude_border_enabled:
+            if self._border_excluded_mask is None:
+                self._border_excluded_mask = (
+                    self._compute_border_exclusion_mask()
+                )
+            if len(self._border_excluded_mask) == len(self._included_mask):
+                self._included_mask = (
+                    self._included_mask & ~self._border_excluded_mask
+                )
         colors = [
             "#00ff00" if inc else "#ff0000" for inc in self._included_mask
         ]
@@ -1165,6 +1252,15 @@ class YoloOptWidget(QWidget):
         self._included_mask = compute_inclusion(
             self._boxes, shapes, shape_types, self.exclude_checkbox.isChecked()
         )
+        if self._exclude_border_enabled:
+            if self._border_excluded_mask is None:
+                self._border_excluded_mask = (
+                    self._compute_border_exclusion_mask()
+                )
+            if len(self._border_excluded_mask) == len(self._included_mask):
+                self._included_mask = (
+                    self._included_mask & ~self._border_excluded_mask
+                )
 
         save_boxes_csv(
             boxes_csv_path(self._folder_path, image_path), self._boxes
@@ -1197,6 +1293,7 @@ class YoloOptWidget(QWidget):
             "fuse_min_support": self.fuse_min_support_spin.value(),
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
+            "exclude_border": self._exclude_border_enabled,
             "pixel_size_m": self._pixel_size_m,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
         }
