@@ -5,7 +5,7 @@ description = "Detect overlapping Pt particles using Yolo"
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [
-  {name = ""},
+  {name = "Jules Vanaret"},
   {email = "jules.vanaret@epfl.ch"},
 ]
 classifiers = [
