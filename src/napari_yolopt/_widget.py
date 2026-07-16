@@ -883,6 +883,7 @@ class YoloOptWidget(QWidget):
                             image,
                             fused_shapes,
                             predictor=self._sam_predictor,
+                            n_jobs=self.n_jobs_slider.value(),
                         )
                     )
                 except ImportError as exc:
@@ -1064,6 +1065,7 @@ class YoloOptWidget(QWidget):
                                 image,
                                 fused_shapes,
                                 predictor=self._sam_predictor,
+                                n_jobs=self.n_jobs_slider.value(),
                             )
                         )
                     except ImportError:

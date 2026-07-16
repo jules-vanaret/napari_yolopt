@@ -73,6 +73,7 @@ def _predict_and_fuse(
             fused_shapes, _predictor = _refine_polygons_with_microsam(
                 image,
                 fused_shapes,
+                n_jobs=n_jobs,
             )
         except ImportError as exc:
             raise ImportError(
