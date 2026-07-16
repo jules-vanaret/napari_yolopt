@@ -340,10 +340,10 @@ def fuse_rotated_polygons(
     hyp_tau: float,
     min_support: int,
     nms_iou: float,
-) -> Tuple[List[np.ndarray], np.ndarray]:
+) -> List[Polygon]:
     polys, centroids, areas, idx_map = flatten_boxes(polygons_by_angle)
     if len(polys) == 0:
-        return [], np.zeros((0,), dtype=float)
+        return []
 
     inter_area, neigh = build_sparse_pair_data(polys, centroids, idx_map)
     neigh = apply_hypotenuse_gate(
@@ -360,9 +360,22 @@ def fuse_rotated_polygons(
     fused = fused_polygons_from_Z(Z_filt, polys)
     fused = nms_polygons(fused, iou_thresh=nms_iou)
 
+    out_polys: List[Polygon] = []
+    for _, poly in fused:
+        if poly.geom_type != "Polygon":
+            continue
+        out_polys.append(poly)
+
+    return out_polys
+
+
+def polygons_to_layer_data(
+    fused_polygons: List[Polygon],
+) -> Tuple[List[np.ndarray], np.ndarray]:
     out_polys: List[np.ndarray] = []
     out_areas: List[float] = []
-    for _, poly in fused:
+
+    for poly in fused_polygons:
         if poly.geom_type != "Polygon":
             continue
         coords = np.array(poly.exterior.coords, dtype=float)
