@@ -32,7 +32,7 @@ dependencies = [
     "numpy",
     "tifffile",
     "scipy",
-    "ultralytics",
+    "ultralytics-opencv-headless",
     "hyperspy",
     "qtpy",
     "superqt",
