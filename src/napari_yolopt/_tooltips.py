@@ -36,4 +36,8 @@ TOOLTIP_TEXT = {
         "Number of threads used to process angles concurrently.\n"
         "Higher values speed up inference but increase CPU usage."
     ),
+    "refine_with_microsam": (
+        "Apply an optional post-processing refinement with micro-sam on fused polygons.\n"
+        "Improves contour quality but increases runtime and requires micro_sam dependencies."
+    ),
 }

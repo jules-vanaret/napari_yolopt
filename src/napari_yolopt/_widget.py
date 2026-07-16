@@ -59,8 +59,14 @@ from napari_yolopt._io import (
     write_params_json,
 )
 from napari_yolopt._predict import _to_uint8, load_model
-from napari_yolopt._rotated_predict import _predict_for_angle_serial
-from napari_yolopt._rotated_fusion import fuse_rotated_polygons
+from napari_yolopt._rotated_predict import (
+    _predict_for_angle_serial,
+)
+from napari_yolopt._refinement import _refine_polygons_with_microsam
+from napari_yolopt._rotated_fusion import (
+    fuse_rotated_polygons,
+    polygons_to_layer_data,
+)
 from napari_yolopt._schema import PARAMS_VERSION
 from ._tooltips import TOOLTIP_TEXT  # type: ignore
 
@@ -107,6 +113,7 @@ class YoloOptWidget(QWidget):
         self._batch_worker = None
         self._batch_running = False
         self._batch_cancel = threading.Event()
+        self._sam_predictor = None
 
         self._build_ui()
 
@@ -236,6 +243,12 @@ class YoloOptWidget(QWidget):
         support_layout.addWidget(self.fuse_min_support_spin)
         fusion_layout.addLayout(support_layout)
 
+        self.refine_with_microsam_checkbox = QCheckBox("Refine with micro-sam")
+        self.refine_with_microsam_checkbox.setToolTip(
+            tooltip_text.get("refine_with_microsam", "")
+        )
+        fusion_layout.addWidget(self.refine_with_microsam_checkbox)
+
         n_jobs_layout = QHBoxLayout()
         n_jobs_layout.addWidget(QLabel("n_jobs"))
         self.n_jobs_slider = QSlider(Qt.Horizontal)
@@ -324,6 +337,9 @@ class YoloOptWidget(QWidget):
         )
         self.n_jobs_slider.valueChanged.connect(self._on_n_jobs_changed)
         self.n_jobs_slider.sliderReleased.connect(
+            self._on_prediction_params_changed
+        )
+        self.refine_with_microsam_checkbox.stateChanged.connect(
             self._on_prediction_params_changed
         )
         self.exclude_checkbox.stateChanged.connect(
@@ -642,6 +658,11 @@ class YoloOptWidget(QWidget):
         min_support = params.get("fuse_min_support")
         if min_support is not None:
             self.fuse_min_support_spin.setValue(int(min_support))
+        refine_with_microsam = params.get("refine_with_microsam")
+        if refine_with_microsam is not None:
+            self.refine_with_microsam_checkbox.setChecked(
+                bool(refine_with_microsam)
+            )
         n_jobs = params.get("n_jobs")
         if n_jobs is not None:
             self.n_jobs_slider.setValue(int(n_jobs))
@@ -669,6 +690,7 @@ class YoloOptWidget(QWidget):
             "fuse_max_dist": self.fuse_max_dist_spin.value(),
             "fuse_hyp_tau": self.fuse_hyp_tau_spin.value(),
             "fuse_min_support": self.fuse_min_support_spin.value(),
+            "refine_with_microsam": self.refine_with_microsam_checkbox.isChecked(),
         }
 
     def _prediction_params_match(self, image_path: str) -> bool:
@@ -846,13 +868,35 @@ class YoloOptWidget(QWidget):
                     yield completed
 
             ordered_polys = [polygons_by_angle[a] for a in angles]
-            fused_polys, fused_areas = fuse_rotated_polygons(
+            fused_shapes = fuse_rotated_polygons(
                 ordered_polys,
                 max_dist=self.fuse_max_dist_spin.value(),
                 hyp_tau=self.fuse_hyp_tau_spin.value(),
                 min_support=self.fuse_min_support_spin.value(),
                 nms_iou=self.iou_spin.value(),
             )
+
+            if self.refine_with_microsam_checkbox.isChecked() and fused_shapes:
+                try:
+                    fused_shapes, self._sam_predictor = (
+                        _refine_polygons_with_microsam(
+                            image,
+                            fused_shapes,
+                            predictor=self._sam_predictor,
+                        )
+                    )
+                except ImportError as exc:
+                    return {
+                        "cancelled": False,
+                        "error": (
+                            "micro-sam refinement requested, but required dependencies "
+                            "(micro_sam, torch, scikit-image) are not available"
+                        ),
+                        "details": str(exc),
+                    }
+
+            fused_polys, fused_areas = polygons_to_layer_data(fused_shapes)
+
             return {
                 "polygons": fused_polys,
                 "areas": fused_areas,
@@ -874,6 +918,9 @@ class YoloOptWidget(QWidget):
                 return
             self.progress_bar.setVisible(False)
             if result.get("cancelled"):
+                return
+            if result.get("error"):
+                self.status_label.setText(result["error"])
                 return
             self._detections_polygons = result["polygons"]
             self._detections_areas_px = result["areas"]
@@ -999,12 +1046,37 @@ class YoloOptWidget(QWidget):
                         polygons_by_angle[angle] = polygons
 
                 ordered_polys = [polygons_by_angle[a] for a in angles]
-                fused_polys, fused_areas = fuse_rotated_polygons(
+                fused_shapes = fuse_rotated_polygons(
                     ordered_polys,
                     max_dist=self.fuse_max_dist_spin.value(),
                     hyp_tau=self.fuse_hyp_tau_spin.value(),
                     min_support=self.fuse_min_support_spin.value(),
                     nms_iou=self.iou_spin.value(),
+                )
+
+                if (
+                    self.refine_with_microsam_checkbox.isChecked()
+                    and fused_shapes
+                ):
+                    try:
+                        fused_shapes, self._sam_predictor = (
+                            _refine_polygons_with_microsam(
+                                image,
+                                fused_shapes,
+                                predictor=self._sam_predictor,
+                            )
+                        )
+                    except ImportError:
+                        return {
+                            "cancelled": False,
+                            "error": (
+                                "micro-sam refinement requested, but required dependencies "
+                                "(micro_sam, torch, scikit-image) are not available"
+                            ),
+                        }
+
+                fused_polys, _fused_areas = polygons_to_layer_data(
+                    fused_shapes
                 )
                 boxes = polygons_to_boxes(fused_polys)
 
@@ -1058,6 +1130,10 @@ class YoloOptWidget(QWidget):
 
         def _on_returned(result):
             cancelled = result.get("cancelled", False)
+            if result.get("error"):
+                self.status_label.setText(result["error"])
+                self._finish_batch_prediction()
+                return
             if cancelled:
                 self.status_label.setText("Batch prediction stopped")
             else:
@@ -1291,6 +1367,7 @@ class YoloOptWidget(QWidget):
             "fuse_max_dist": self.fuse_max_dist_spin.value(),
             "fuse_hyp_tau": self.fuse_hyp_tau_spin.value(),
             "fuse_min_support": self.fuse_min_support_spin.value(),
+            "refine_with_microsam": self.refine_with_microsam_checkbox.isChecked(),
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
             "exclude_border": self._exclude_border_enabled,

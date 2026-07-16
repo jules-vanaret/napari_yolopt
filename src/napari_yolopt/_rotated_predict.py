@@ -4,9 +4,85 @@ from typing import List
 
 import numpy as np
 from scipy.ndimage import rotate
+from shapely.geometry import Polygon
 from tqdm.contrib.concurrent import thread_map
+from tqdm import tqdm
+from ._refinement import _refine_polygons_with_microsam
 
 from napari_yolopt._predict import _to_uint8, run_multiscale_prediction_uint8
+
+
+def _build_angles(num_angles: int) -> List[float]:
+    if num_angles <= 1:
+        return [0.0]
+    if num_angles == 2:
+        return [0.0, 90.0]
+    return np.linspace(0.0, 90.0, num_angles).tolist()
+
+
+def _mask_to_polygon(mask: np.ndarray) -> np.ndarray:
+    from skimage.measure import find_contours
+
+    contours = find_contours(mask, 0.5)
+    if not contours:
+        return np.zeros((0, 2), dtype=np.float32)
+    largest_contour = max(contours, key=len)
+    return largest_contour.astype(np.float32)
+
+
+def _predict_and_fuse(
+    image: np.ndarray,
+    model,
+    scale_min: float,
+    scale_max: float,
+    num_scales: int,
+    iou_thresh: float,
+    num_angles: int,
+    fuse_max_dist: float,
+    fuse_hyp_tau: float,
+    fuse_min_support: int,
+    n_jobs: int,
+    refine_with_microsam: bool = False,
+) -> tuple[List[np.ndarray], List[np.ndarray], List[np.ndarray], np.ndarray]:
+    from napari_yolopt._rotated_fusion import (
+        fuse_rotated_polygons,
+        polygons_to_layer_data,
+    )
+
+    angles = _build_angles(num_angles)
+    polygons_by_angle, scores_by_angle = run_multiscale_prediction_rotated(
+        image,
+        model,
+        angles_deg=angles,
+        scale_min=scale_min,
+        scale_max=scale_max,
+        num_scales=num_scales,
+        iou_thresh=iou_thresh,
+        n_jobs=n_jobs,
+    )
+    fused_shapes = fuse_rotated_polygons(
+        polygons_by_angle,
+        max_dist=fuse_max_dist,
+        hyp_tau=fuse_hyp_tau,
+        min_support=fuse_min_support,
+        nms_iou=iou_thresh,
+    )
+
+    if refine_with_microsam and fused_shapes:
+        try:
+            fused_shapes, _predictor = _refine_polygons_with_microsam(
+                image,
+                fused_shapes,
+            )
+        except ImportError as exc:
+            raise ImportError(
+                "micro-sam refinement requested, but required dependencies "
+                "(micro_sam, torch, scikit-image) are not available"
+            ) from exc
+
+    fused_polys, fused_areas = polygons_to_layer_data(fused_shapes)
+
+    return polygons_by_angle, scores_by_angle, fused_polys, fused_areas
 
 
 def _rotate_with_padding(
