@@ -4,7 +4,7 @@ from typing import List
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-import numba
+from tqdm import tqdm
 from numba import njit
 from shapely.geometry import Polygon, LineString
 from shapely.prepared import prep
@@ -267,17 +267,22 @@ def _refine_polygons_with_maicp(polys: List[Polygon]) -> List[Polygon]:
     """
 
     refined_polys = []
-    for poly in polys:
+    for poly in tqdm(polys):
         if poly.geom_type != "Polygon" or poly.is_empty:
             refined_polys.append(poly)
             continue
 
         # Early rejection: skip if already convex
         if (
-            poly.convex_hull.area <= poly.area * 1.01
+            poly.convex_hull.area <= poly.area * 1.0001
         ):  # 1% tolerance for floating point
             refined_polys.append(poly)
             continue
+
+        equiv_circle_radius = np.sqrt(poly.area / np.pi)
+        poly = poly.simplify(
+            equiv_circle_radius * 0.02, preserve_topology=True
+        )
 
         # Get polygon coordinates
         coords = np.array(poly.exterior.coords, dtype=np.float64)
@@ -411,6 +416,41 @@ def _mask_to_polygon(mask: np.ndarray) -> np.ndarray:
     return largest_contour.astype(np.float32)
 
 
+def _refine_polygons_with_convex_process(
+    fused_polys: List[Polygon], refined_polys: List[Polygon]
+) -> List[Polygon]:
+
+    new_refined_polys = []
+
+    for fused_poly, refined_poly in zip(fused_polys, refined_polys):
+        if fused_poly.geom_type != "Polygon" or fused_poly.is_empty:
+            continue
+        if refined_poly.geom_type != "Polygon" or refined_poly.is_empty:
+            continue
+
+        # contract fused_poly by a factor of 0.9, and take intersection with convex hull of refined_poly
+        fused_poly_coords = np.array(
+            fused_poly.exterior.coords, dtype=np.float32
+        )
+        fused_poly_coords_mean = np.mean(fused_poly_coords, axis=0)
+        fused_poly_coords = fused_poly_coords_mean + 0.9 * (
+            fused_poly_coords - fused_poly_coords_mean
+        )
+        contracted_fused_poly = Polygon(fused_poly_coords)
+
+        final_poly = refined_poly.convex_hull.intersection(
+            contracted_fused_poly
+        )
+
+        if final_poly.geom_type == "MultiPolygon":
+            # take the largest polygon
+            final_poly = max(final_poly.geoms, key=lambda p: p.area)
+
+        new_refined_polys.append(final_poly)
+
+    return new_refined_polys
+
+
 def _refine_polygons_with_microsam(
     image: np.ndarray,
     fused_polys: List[Polygon],
@@ -494,26 +534,27 @@ def _refine_polygons_with_microsam(
             )
             last_exc = None
             break
-        except RuntimeError as exc:
+        except torch.OutOfMemoryError as exc:
+            print(
+                f"Out of memory error during batched inference with batch size {bs}. Retrying with smaller batch size."
+            )
             last_exc = exc
             msg = str(exc).lower()
-            if "out of memory" in msg or "cuda out of memory" in msg:
-                try:
-                    import gc
+            # if "out of memory" in msg or "cuda out of memory" in msg:
+            try:
+                import gc
 
-                    torch.cuda.empty_cache()
-                    gc.collect()
-                except Exception:
-                    pass
-                # reduce batch and retry
-                new_bs = max(1, bs // 2)
-                if new_bs == bs:
-                    # cannot reduce further
-                    break
-                bs = new_bs
-                continue
-            # not an OOM error -> re-raise
-            raise
+                torch.cuda.empty_cache()
+                gc.collect()
+            except Exception:
+                pass
+            # reduce batch and retry
+            new_bs = max(1, bs // 2)
+            if new_bs == bs:
+                # cannot reduce further
+                break
+            bs = new_bs
+            continue
     if last_exc is not None:
         # give a clearer error for callers
         raise last_exc
@@ -545,10 +586,19 @@ def _refine_polygons_with_microsam(
     except Exception:
         pass
 
+    # if apply_convex_refinement:
+    refined_polys = _refine_polygons_with_convex_process(
+        fused_polys, refined_polys
+    )
+
     # Apply MAICP refinement if requested
-    if apply_maicp:
-        refined_polys = _refine_polygons_with_maicp_parallel(
-            refined_polys, n_jobs=n_jobs
-        )
+    # if apply_maicp:
+    # refined_polys = _refine_polygons_with_maicp_parallel(
+    #     refined_polys, n_jobs=n_jobs
+    # )
+    # pass
+    # refined_polys = _refine_polygons_with_maicp(
+    #     refined_polys
+    # )
 
     return refined_polys, predictor
