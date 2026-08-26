@@ -40,6 +40,7 @@ from napari_yolopt._geometry import (
     boxes_to_rectangles,
     compute_inclusion,
     compute_inclusion_from_points,
+    polygons_areas,
     polygons_centroids,
     polygons_to_boxes,
 )
@@ -725,14 +726,9 @@ class YoloOptWidget(QWidget):
             self._detections_polygons = shapes
             self._boxes = polygons_to_boxes(shapes)
             self._scores = np.zeros((len(self._boxes),), dtype=np.float32)
-            if len(self._boxes) > 0:
-                x_min = self._boxes[:, 0]
-                y_min = self._boxes[:, 1]
-                x_max = self._boxes[:, 2]
-                y_max = self._boxes[:, 3]
-                self._detections_areas_px = (x_max - x_min) * (y_max - y_min)
-            else:
-                self._detections_areas_px = np.zeros((0,), dtype=np.float32)
+            self._detections_areas_px = polygons_areas(
+                self._detections_polygons
+            )
             self._reset_border_mask()
             self._update_detections_layer(self._detections_polygons)
             return True
@@ -740,14 +736,9 @@ class YoloOptWidget(QWidget):
             self._boxes = read_boxes_csv(boxes_path)
             self._scores = np.zeros((len(self._boxes),), dtype=np.float32)
             self._detections_polygons = boxes_to_rectangles(self._boxes)
-            if len(self._boxes) > 0:
-                x_min = self._boxes[:, 0]
-                y_min = self._boxes[:, 1]
-                x_max = self._boxes[:, 2]
-                y_max = self._boxes[:, 3]
-                self._detections_areas_px = (x_max - x_min) * (y_max - y_min)
-            else:
-                self._detections_areas_px = np.zeros((0,), dtype=np.float32)
+            self._detections_areas_px = polygons_areas(
+                self._detections_polygons
+            )
             self._reset_border_mask()
             self._update_detections_layer(self._detections_polygons)
             return True

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Iterable, List, Tuple
 
 import numpy as np
+from shapely.geometry import Polygon
 
 
 def boxes_to_rectangles(boxes: np.ndarray) -> List[np.ndarray]:
@@ -49,6 +50,21 @@ def polygons_centroids(polygons: Iterable[np.ndarray]) -> np.ndarray:
     if not points:
         return np.zeros((0, 2), dtype=np.float32)
     return np.asarray(points, dtype=np.float32)
+
+
+def polygons_areas(polygons: Iterable[np.ndarray]) -> np.ndarray:
+    """Polygon areas from vertex coordinates in (y, x) order using shapely."""
+    areas = []
+    for poly in polygons:
+        poly = np.asarray(poly)
+        if poly.shape[0] < 3:
+            areas.append(0.0)
+            continue
+        shp = Polygon(poly[:, [1, 0]])
+        if not shp.is_valid:
+            shp = shp.buffer(0)
+        areas.append(float(shp.area) if not shp.is_empty else 0.0)
+    return np.asarray(areas, dtype=np.float32)
 
 
 def _point_in_polygon(point: Tuple[float, float], polygon: np.ndarray) -> bool:
