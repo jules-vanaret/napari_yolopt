@@ -38,6 +38,7 @@ dependencies = [
     "superqt",
     "shapely",
     "tqdm",
+    "matplotlib",
 ]
 
 [project.optional-dependencies]

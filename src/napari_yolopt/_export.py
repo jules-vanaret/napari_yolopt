@@ -2,11 +2,108 @@ from __future__ import annotations
 
 import csv
 import os
-from typing import Iterable
+from typing import Iterable, List
 
 import numpy as np
+import matplotlib
+
+matplotlib.use("Agg", force=False)
+import matplotlib.pyplot as plt
 
 from napari_yolopt._io import write_boxes_csv, write_shapes_csv
+
+
+def _read_master_areas(master_path: str) -> tuple[np.ndarray, str]:
+    """Read area values and unit label from an all_areas.csv file."""
+    values: List[float] = []
+    unit = "px^2"
+    if not os.path.exists(master_path):
+        return np.asarray(values, dtype=float), unit
+
+    with open(master_path, "r", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            area_m2 = row.get("area_m2", "").strip()
+            if area_m2:
+                try:
+                    values.append(float(area_m2) * 1e18)
+                    unit = "nm^2"
+                except ValueError:
+                    pass
+                continue
+            area_px = row.get("area_px", row.get("area", "")).strip()
+            if area_px:
+                try:
+                    values.append(float(area_px))
+                except ValueError:
+                    pass
+    return np.asarray(values, dtype=float), unit
+
+
+def _plot_master_histogram(master_path: str) -> None:
+    """Write a normalized PSD histogram next to the master CSV file."""
+
+    values, unit = _read_master_areas(master_path)
+    out_path = os.path.splitext(master_path)[0] + ".png"
+
+    if values.size == 0:
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.text(0.5, 0.5, "No particles", ha="center", va="center")
+        ax.axis("off")
+        fig.savefig(out_path, dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        return
+
+    mean = float(np.mean(values))
+    median = float(np.median(values))
+    std = float(np.std(values))
+    bins = max(1, min(50, values.size))
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.hist(
+        values,
+        bins=bins,
+        density=True,
+        color="steelblue",
+        edgecolor="black",
+        alpha=0.7,
+    )
+
+    ax.axvline(
+        mean,
+        color="red",
+        linestyle="--",
+        linewidth=2,
+        label=f"mean = {mean:.3g} {unit}",
+    )
+    ax.axvline(
+        median,
+        color="green",
+        linestyle="-.",
+        linewidth=2,
+        label=f"median = {median:.3g} {unit}",
+    )
+    ax.axvspan(mean - std, mean + std, color="red", alpha=0.1)
+
+    # Error-bar tick at the top of the plot showing mean ± std.
+    y_top = ax.get_ylim()[1]
+    ax.errorbar(
+        [mean],
+        [y_top * 0.95],
+        xerr=[std],
+        fmt="o",
+        color="darkred",
+        capsize=5,
+        label=f"±1 std = {std:.3g} {unit}",
+    )
+
+    ax.set_xlabel(f"Particle area ({unit})")
+    ax.set_ylabel("Normalized frequency")
+    ax.set_title(f"Particle size distribution (N = {values.size})")
+    ax.legend(loc="best")
+
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
 
 def save_boxes_csv(path: str, boxes: np.ndarray) -> None:
@@ -74,3 +171,5 @@ def update_master_csv(
         )
         writer.writeheader()
         writer.writerows(rows)
+
+    _plot_master_histogram(master_path)
