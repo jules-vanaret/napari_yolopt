@@ -1,6 +1,6 @@
 [project]
 name = "napari-yolopt"
-dynamic = ["version"]
+version = "0.4.0"
 description = "Detect overlapping Pt particles using Yolo"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -65,7 +65,7 @@ napari-yolopt = "napari_yolopt:napari.yaml"
 "User Support" = "https://github.com/jules-vanaret/napari-yolopt/issues"
 
 [build-system]
-requires = ["setuptools>=42.0.0", "setuptools_scm"]
+requires = ["setuptools>=42.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
@@ -76,11 +76,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "*" = ["*.yaml"]
-
-[tool.setuptools_scm]
-write_to = "src/napari_yolopt/_version.py"
-fallback_version = "0.0.1"
-local_scheme = "no-local-version"
 
 [tool.pytest.ini_options]
 minversion = "6.0"

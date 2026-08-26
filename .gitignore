@@ -80,9 +80,6 @@ venv/
 # OS
 .DS_Store
 
-# written by setuptools_scm
-**/_version.py
-
 # Local tutorial (untracked)
 TUTORIAL.md
 TUTORIAL.pdf
