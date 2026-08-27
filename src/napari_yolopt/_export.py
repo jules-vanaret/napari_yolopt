@@ -5,6 +5,7 @@ import os
 from typing import Iterable, List
 
 import numpy as np
+from scipy.stats import lognorm
 import matplotlib
 
 matplotlib.use("Agg", force=False)
@@ -41,12 +42,12 @@ def _read_master_areas(master_path: str) -> tuple[np.ndarray, str]:
 
 
 def _plot_master_histogram(master_path: str) -> None:
-    """Write a normalized PSD histogram next to the master CSV file."""
+    """Write a PSD histogram of equivalent diameters next to the master CSV file."""
 
-    values, unit = _read_master_areas(master_path)
+    areas, area_unit = _read_master_areas(master_path)
     out_path = os.path.splitext(master_path)[0] + ".png"
 
-    if values.size == 0:
+    if areas.size == 0:
         fig, ax = plt.subplots(figsize=(6, 4))
         ax.text(0.5, 0.5, "No particles", ha="center", va="center")
         ax.axis("off")
@@ -54,52 +55,69 @@ def _plot_master_histogram(master_path: str) -> None:
         plt.close(fig)
         return
 
-    mean = float(np.mean(values))
-    median = float(np.median(values))
-    std = float(np.std(values))
-    bins = max(1, min(50, values.size))
+    # Equivalent diameter of a disk with the same area.
+    diameters = 2.0 * np.sqrt(areas / np.pi)
+    unit = "nm" if area_unit == "nm^2" else "px"
+
+    d_mean = float(np.mean(diameters))
+    d_min = float(np.percentile(diameters, 2))
+    d_max = float(np.percentile(diameters, 98))
+    if d_max <= 0:
+        d_max = float(np.max(diameters)) or 1.0
+
+    bins = max(1, min(30, diameters.size))
 
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.hist(
-        values,
+    counts, edges, patches = ax.hist(
+        diameters,
         bins=bins,
-        density=True,
+        range=(d_min, d_max),
+        weights=100 * np.ones(len(diameters)) / len(diameters),
         color="steelblue",
         edgecolor="black",
         alpha=0.7,
     )
+    bin_width = edges[1] - edges[0] if len(edges) > 1 else d_max
 
     ax.axvline(
-        mean,
+        d_mean,
         color="red",
         linestyle="--",
         linewidth=2,
-        label=f"mean = {mean:.3g} {unit}",
-    )
-    ax.axvline(
-        median,
-        color="green",
-        linestyle="-.",
-        linewidth=2,
-        label=f"median = {median:.3g} {unit}",
-    )
-    ax.axvspan(mean - std, mean + std, color="red", alpha=0.1)
-
-    # Error-bar tick at the top of the plot showing mean ± std.
-    y_top = ax.get_ylim()[1]
-    ax.errorbar(
-        [mean],
-        [y_top * 0.95],
-        xerr=[std],
-        fmt="o",
-        color="darkred",
-        capsize=5,
-        label=f"±1 std = {std:.3g} {unit}",
+        label=f"mean = {d_mean:.3g} {unit}",
     )
 
-    ax.set_xlabel(f"Particle area ({unit})")
-    ax.set_ylabel("Normalized frequency")
-    ax.set_title(f"Particle size distribution (N = {values.size})")
+    # Log-normal fit on strictly positive diameters.
+    pos = diameters[diameters > 0]
+    if pos.size > 1:
+        log_d = np.log(pos)
+        mu = float(np.mean(log_d))
+        sigma = float(np.std(log_d))
+        gm = float(np.exp(mu))
+        gsd = float(np.exp(sigma))
+        median = gm
+        mean_lognorm = float(np.exp(mu + 0.5 * sigma**2))
+
+        x = np.linspace(max(pos.min() * 0.5, 1e-6), d_max, 300)
+        pdf = lognorm.pdf(x, s=sigma, scale=np.exp(mu))
+        curve = pdf * 100 * bin_width
+
+        ax.plot(
+            x,
+            curve,
+            color="darkorange",
+            linewidth=2,
+            label=(
+                f"log-normal fit\n"
+                f"μ={mu:.3g}, σ={sigma:.3g}\n"
+                f"mean={mean_lognorm:.3g} {unit}"
+            ),
+        )
+
+    ax.set_xlim(d_min, d_max)
+    ax.set_xlabel(f"Equivalent diameter ({unit})")
+    ax.set_ylabel("Frequency (%)")
+    ax.set_title(f"Particle size distribution (N = {diameters.size})")
     ax.legend(loc="best")
 
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
