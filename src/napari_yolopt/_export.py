@@ -41,11 +41,16 @@ def _read_master_areas(master_path: str) -> tuple[np.ndarray, str]:
     return np.asarray(values, dtype=float), unit
 
 
-def _plot_master_histogram(master_path: str) -> None:
-    """Write a PSD histogram of equivalent diameters next to the master CSV file."""
+def _plot_master_histogram(master_path: str) -> str:
+    """Write a PSD histogram of equivalent diameters next to the master CSV file.
+
+    Returns the path of the saved PNG figure.
+    """
 
     areas, area_unit = _read_master_areas(master_path)
-    out_path = os.path.splitext(master_path)[0] + ".png"
+    out_path = os.path.join(
+        os.path.dirname(master_path), "particle_size_distribution.png"
+    )
 
     if areas.size == 0:
         fig, ax = plt.subplots(figsize=(6, 4))
@@ -122,6 +127,7 @@ def _plot_master_histogram(master_path: str) -> None:
 
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
+    return out_path
 
 
 def save_boxes_csv(path: str, boxes: np.ndarray) -> None:
