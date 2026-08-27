@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import os
+import shutil
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -9,6 +10,7 @@ from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
 
 import numpy as np
+from napari.utils.notifications import show_warning
 
 try:
     import torch
@@ -59,6 +61,7 @@ from napari_yolopt._io import (
     list_image_files,
     load_image,
     master_csv_path,
+    model_path_at_analysis_folder,
     params_json_path,
     polygons_csv_path,
     read_boxes_csv,
@@ -404,16 +407,72 @@ class YoloOptWidget(QWidget):
         else:
             self.status_label.setText("No images found")
 
+    def _resolve_model_path_from_params(self, params: dict) -> Optional[str]:
+        """Resolve the model path from params, handling backward compatibility.
+
+        If the params indicate the model is saved in the analysis folder,
+        that path is preferred. Otherwise, the stored absolute path is used.
+        A napari warning is shown if the resolved file does not exist.
+        """
+        if not self._folder_path:
+            return None
+
+        if params.get("model_saved_in_analysis_folder"):
+            analysis_model_path = model_path_at_analysis_folder(
+                self._folder_path
+            )
+            if os.path.exists(analysis_model_path):
+                return analysis_model_path
+            show_warning(
+                f"Model file not found in analysis folder: "
+                f"{analysis_model_path}. Please select a model manually."
+            )
+            return None
+
+        model_path = params.get("model_path")
+        if model_path:
+            if os.path.exists(model_path):
+                return model_path
+            show_warning(
+                f"Model file not found: {model_path}. "
+                "Please select a model manually."
+            )
+            return None
+
+        return None
+
+    def _ensure_model_in_analysis_folder(self) -> bool:
+        """Copy the current model into the analysis folder if it isn't there yet.
+
+        Returns True if a model file exists at the analysis-folder root after
+        the call, False otherwise.
+        """
+        if not self._folder_path or not self._model_path:
+            return False
+        dest = model_path_at_analysis_folder(self._folder_path)
+        if os.path.exists(dest):
+            return True
+        try:
+            if os.path.samefile(self._model_path, dest):
+                return True
+        except FileNotFoundError:
+            pass
+        try:
+            shutil.copy2(self._model_path, dest)
+            return True
+        except Exception:
+            return False
+
     def _infer_model_path_from_params(self) -> None:
         if not self._folder_path:
             return
         for image_path in self._image_paths:
             params_path = params_json_path(self._folder_path, image_path)
             params = read_params_json(params_path)
-            model_path = params.get("model_path")
-            if model_path:
-                self._model_path = model_path
-                self.model_line.setText(model_path)
+            resolved = self._resolve_model_path_from_params(params)
+            if resolved is not None:
+                self._model_path = resolved
+                self.model_line.setText(resolved)
                 self._model = None
                 break
 
@@ -712,6 +771,8 @@ class YoloOptWidget(QWidget):
         params = read_params_json(params_path)
         current = self._prediction_params()
         for key, value in current.items():
+            if key == "model_path":
+                continue
             if key not in params:
                 return False
             existing = params.get(key)
@@ -721,7 +782,19 @@ class YoloOptWidget(QWidget):
             else:
                 if existing != value:
                     return False
-        return True
+
+        # Model-path compatibility: new params store the model in the
+        # analysis folder; old params keep the absolute path.
+        if params.get("model_saved_in_analysis_folder"):
+            return os.path.exists(
+                model_path_at_analysis_folder(self._folder_path)
+            )
+
+        stored_model_path = params.get("model_path")
+        if stored_model_path and os.path.exists(stored_model_path):
+            return stored_model_path == self._model_path
+
+        return False
 
     def _load_cached_predictions(self, image_path: str) -> bool:
         if not self._folder_path:
@@ -759,6 +832,7 @@ class YoloOptWidget(QWidget):
         if not self._folder_path:
             return
         ensure_analysis_folder(self._folder_path)
+        model_saved = self._ensure_model_in_analysis_folder()
         detections_path = detections_polygons_csv_path(
             self._folder_path, image_path
         )
@@ -774,6 +848,7 @@ class YoloOptWidget(QWidget):
             "version": PARAMS_VERSION,
             "image_name": os.path.basename(image_path),
             **self._prediction_params(),
+            "model_saved_in_analysis_folder": model_saved,
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
             "exclude_border": self._exclude_border_enabled,
@@ -798,9 +873,6 @@ class YoloOptWidget(QWidget):
             )
             return
 
-        if self._model is None:
-            self._model = load_model(self._model_path)
-
         num_angles = self.num_angles_spin.value()
         if num_angles == 1:
             angles = [0.0]
@@ -821,6 +893,28 @@ class YoloOptWidget(QWidget):
 
         @thread_worker
         def _worker():
+            if self._model is None:
+                if not self._model_path or not os.path.exists(
+                    self._model_path
+                ):
+                    return {
+                        "cancelled": False,
+                        "error": (
+                            f"Model file not found: {self._model_path}. "
+                            "Please select a valid model."
+                        ),
+                    }
+                try:
+                    self._model = load_model(self._model_path)
+                except Exception as exc:
+                    return {
+                        "cancelled": False,
+                        "error": (
+                            f"Could not load model from {self._model_path}: "
+                            f"{exc}"
+                        ),
+                    }
+
             img_uint8 = _to_uint8(image)
             polygons_by_angle = {}
             completed = 0
@@ -923,6 +1017,7 @@ class YoloOptWidget(QWidget):
             if result.get("cancelled"):
                 return
             if result.get("error"):
+                show_warning(result["error"])
                 self.status_label.setText(result["error"])
                 return
             self._detections_polygons = result["polygons"]
@@ -980,7 +1075,26 @@ class YoloOptWidget(QWidget):
         @thread_worker
         def _worker():
             if self._model is None:
-                self._model = load_model(self._model_path)
+                if not self._model_path or not os.path.exists(
+                    self._model_path
+                ):
+                    return {
+                        "cancelled": False,
+                        "error": (
+                            f"Model file not found: {self._model_path}. "
+                            "Please select a valid model."
+                        ),
+                    }
+                try:
+                    self._model = load_model(self._model_path)
+                except Exception as exc:
+                    return {
+                        "cancelled": False,
+                        "error": (
+                            f"Could not load model from {self._model_path}: "
+                            f"{exc}"
+                        ),
+                    }
 
             num_angles = self.num_angles_spin.value()
             if num_angles == 1:
@@ -1095,10 +1209,12 @@ class YoloOptWidget(QWidget):
                 save_boxes_csv(
                     boxes_csv_path(self._folder_path, image_path), boxes
                 )
+                model_saved = self._ensure_model_in_analysis_folder()
                 params = {
                     "version": PARAMS_VERSION,
                     "image_name": os.path.basename(image_path),
                     **self._prediction_params(),
+                    "model_saved_in_analysis_folder": model_saved,
                     "n_jobs": self.n_jobs_slider.value(),
                     "exclude_mode": self.exclude_checkbox.isChecked(),
                     "exclude_border": self._exclude_border_enabled,
@@ -1135,6 +1251,7 @@ class YoloOptWidget(QWidget):
         def _on_returned(result):
             cancelled = result.get("cancelled", False)
             if result.get("error"):
+                show_warning(result["error"])
                 self.status_label.setText(result["error"])
                 self._finish_batch_prediction()
                 return
@@ -1359,6 +1476,7 @@ class YoloOptWidget(QWidget):
             self._detections_areas_px,
         )
 
+        model_saved = self._ensure_model_in_analysis_folder()
         params = {
             "version": PARAMS_VERSION,
             "image_name": image_name,
@@ -1372,6 +1490,7 @@ class YoloOptWidget(QWidget):
             "fuse_hyp_tau": self.fuse_hyp_tau_spin.value(),
             "fuse_min_support": self.fuse_min_support_spin.value(),
             "refine_with_microsam": self.refine_with_microsam_checkbox.isChecked(),
+            "model_saved_in_analysis_folder": model_saved,
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
             "exclude_border": self._exclude_border_enabled,

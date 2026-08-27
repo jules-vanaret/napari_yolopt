@@ -5,6 +5,7 @@ POLYGONS_SUFFIX = "__polygons.csv"
 DETECTIONS_POLYGONS_SUFFIX = "__detections_polygons.csv"
 PARAMS_SUFFIX = "__params.json"
 MASTER_CSV = "all_areas.csv"
+MODEL_BASENAME = "model.pt"
 PIXELSIZE_UNITS = "nm"
 ANALYSIS_FOLDER_NAME = "analysis_folder"
 

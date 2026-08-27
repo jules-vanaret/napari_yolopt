@@ -442,9 +442,15 @@ def _refine_polygons_with_convex_process(
             contracted_fused_poly
         )
 
+        if final_poly.is_empty:
+            continue
+
         if final_poly.geom_type == "MultiPolygon":
             # take the largest polygon
             final_poly = max(final_poly.geoms, key=lambda p: p.area)
+
+        if final_poly.geom_type != "Polygon":
+            continue
 
         new_refined_polys.append(final_poly)
 
