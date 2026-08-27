@@ -79,6 +79,10 @@ def master_csv_path(folder: str) -> str:
     return os.path.join(analysis_folder_path(folder), MASTER_CSV)
 
 
+def model_path_at_analysis_folder(folder: str) -> str:
+    return os.path.join(analysis_folder_path(folder), MODEL_BASENAME)
+
+
 def load_image(image_path: str) -> np.ndarray:
     ext = Path(image_path).suffix.lower()
     if ext in {".tif", ".tiff"}:

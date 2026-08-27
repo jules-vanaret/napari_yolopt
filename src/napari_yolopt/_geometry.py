@@ -85,6 +85,8 @@ def _point_in_polygon(point: Tuple[float, float], polygon: np.ndarray) -> bool:
 
 
 def _point_in_rectangle(point: Tuple[float, float], rect: np.ndarray) -> bool:
+    if rect.size == 0:
+        return False
     y = point[0]
     x = point[1]
     y_min = float(np.min(rect[:, 0]))
@@ -95,6 +97,8 @@ def _point_in_rectangle(point: Tuple[float, float], rect: np.ndarray) -> bool:
 
 
 def _point_in_ellipse(point: Tuple[float, float], ellipse: np.ndarray) -> bool:
+    if ellipse.size == 0:
+        return False
     y = point[0]
     x = point[1]
     y_min = float(np.min(ellipse[:, 0]))
