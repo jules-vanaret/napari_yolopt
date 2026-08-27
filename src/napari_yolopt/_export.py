@@ -58,7 +58,7 @@ def _plot_master_histogram(master_path: str) -> str:
         ax.axis("off")
         fig.savefig(out_path, dpi=150, bbox_inches="tight")
         plt.close(fig)
-        return
+        return out_path
 
     # Equivalent diameter of a disk with the same area.
     diameters = 2.0 * np.sqrt(areas / np.pi)
