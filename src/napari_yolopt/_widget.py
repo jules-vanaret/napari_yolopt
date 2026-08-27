@@ -9,6 +9,13 @@ from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
 
 import numpy as np
+
+try:
+    import torch
+
+    _CUDA_AVAILABLE = torch.cuda.is_available()
+except Exception:
+    _CUDA_AVAILABLE = False
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QCheckBox,
@@ -254,7 +261,11 @@ class YoloOptWidget(QWidget):
         n_jobs_layout.addWidget(QLabel("n_jobs"))
         self.n_jobs_slider = QSlider(Qt.Horizontal)
         max_jobs = max(1, (os.cpu_count() or 1) - 1)
-        default_jobs = max(1, (os.cpu_count() or 1) - 2)
+        # When YOLO runs on GPU the angle loop is faster single-threaded,
+        # because the GPU is the bottleneck. Extra threads add overhead.
+        default_jobs = (
+            1 if _CUDA_AVAILABLE else max(1, (os.cpu_count() or 1) - 2)
+        )
         self.n_jobs_slider.setRange(1, max_jobs)
         self.n_jobs_slider.setValue(default_jobs)
         self.n_jobs_slider.setToolTip(tooltip_text.get("n_jobs", ""))

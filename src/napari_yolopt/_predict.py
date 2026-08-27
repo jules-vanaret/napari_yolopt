@@ -17,6 +17,18 @@ def _to_uint8(img: np.ndarray) -> np.ndarray:
     return (255 * (img - img.min()) / denom).astype(np.uint8)
 
 
+def _get_device() -> str:
+    """Return 'cuda' if a CUDA GPU is available, otherwise 'cpu'."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
 def _compute_iou(box: np.ndarray, boxes: np.ndarray) -> np.ndarray:
     x1 = np.maximum(box[0], boxes[:, 0])
     y1 = np.maximum(box[1], boxes[:, 1])
@@ -100,7 +112,7 @@ def run_multiscale_prediction_uint8(
         results = model(
             rgb,
             verbose=False,
-            device="cpu",
+            device=_get_device(),
         )
 
         for result in results:
