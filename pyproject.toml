@@ -1,6 +1,6 @@
 [project]
 name = "napari-yolopt"
-version = "0.4.1"
+version = "0.4.2"
 description = "Detect overlapping Pt particles using Yolo"
 readme = "README.md"
 license = {file = "LICENSE"}
