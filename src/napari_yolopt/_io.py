@@ -18,6 +18,7 @@ from napari_yolopt._schema import (
     MASTER_CSV,
     SHAPES_HEADER,
     ANALYSIS_FOLDER_NAME,
+    MODEL_BASENAME,
 )
 
 IMAGE_EXTENSIONS = {".tif", ".tiff", ".emd"}
