@@ -69,17 +69,11 @@ def _predict_and_fuse(
     )
 
     if refine_with_microsam and fused_shapes:
-        try:
-            fused_shapes, _predictor = _refine_polygons_with_microsam(
-                image,
-                fused_shapes,
-                n_jobs=n_jobs,
-            )
-        except ImportError as exc:
-            raise ImportError(
-                "micro-sam refinement requested, but required dependencies "
-                "(micro_sam, torch, scikit-image) are not available"
-            ) from exc
+        fused_shapes, _predictor = _refine_polygons_with_microsam(
+            image,
+            fused_shapes,
+            n_jobs=n_jobs,
+        )
 
     fused_polys, fused_areas = polygons_to_layer_data(fused_shapes)
 

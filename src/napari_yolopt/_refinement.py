@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import List
 from concurrent.futures import ThreadPoolExecutor
+import warnings
 
 import numpy as np
 from tqdm import tqdm
@@ -469,19 +470,28 @@ def _refine_polygons_with_microsam(
 
     Returns (refined_polys, predictor) where predictor may be reused.
     """
-    import torch
-    from skimage.draw import polygon2mask
+    try:
+        import torch
+        from skimage.draw import polygon2mask
 
-    from micro_sam.inference import batched_inference
-    from micro_sam.prompt_based_segmentation import (
-        _compute_box_from_mask,
-        _compute_logits_from_mask,
-    )
-    from micro_sam.util import (
-        get_sam_model,
-        precompute_image_embeddings,
-        set_precomputed,
-    )
+        from micro_sam.inference import batched_inference
+        from micro_sam.prompt_based_segmentation import (
+            _compute_box_from_mask,
+            _compute_logits_from_mask,
+        )
+        from micro_sam.util import (
+            get_sam_model,
+            precompute_image_embeddings,
+            set_precomputed,
+        )
+    except ImportError:
+        warnings.warn(
+            "micro-sam refinement requested, but required dependencies "
+            "(micro_sam, torch, scikit-image) are not available. "
+            "Continuing without refinement.",
+            stacklevel=2,
+        )
+        return fused_polys, predictor
 
     if predictor is None:
         predictor = get_sam_model(model_type="vit_h")
