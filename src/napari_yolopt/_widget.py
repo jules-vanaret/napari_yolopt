@@ -78,7 +78,10 @@ from napari_yolopt._rotated_fusion import (
     fuse_rotated_polygons,
     polygons_to_layer_data,
 )
-from napari_yolopt._schema import PARAMS_VERSION
+from napari_yolopt._schema import (
+    MODEL_PATH_IN_ANALYSIS_FOLDER,
+    PARAMS_VERSION,
+)
 from ._tooltips import TOOLTIP_TEXT  # type: ignore
 
 IMAGE_LAYER_NAME = "image"
@@ -410,14 +413,19 @@ class YoloOptWidget(QWidget):
     def _resolve_model_path_from_params(self, params: dict) -> Optional[str]:
         """Resolve the model path from params, handling backward compatibility.
 
-        If the params indicate the model is saved in the analysis folder,
-        that path is preferred. Otherwise, the stored absolute path is used.
-        A napari warning is shown if the resolved file does not exist.
+        If the params indicate the model is saved in the analysis folder
+        (either via the sentinel path or the legacy flag), that path is
+        preferred. Otherwise, the stored absolute path is used. A napari
+        warning is shown if the resolved file does not exist.
         """
         if not self._folder_path:
             return None
 
-        if params.get("model_saved_in_analysis_folder"):
+        stored_model_path = params.get("model_path")
+        if (
+            stored_model_path == MODEL_PATH_IN_ANALYSIS_FOLDER
+            or params.get("model_saved_in_analysis_folder")
+        ):
             analysis_model_path = model_path_at_analysis_folder(
                 self._folder_path
             )
@@ -429,12 +437,11 @@ class YoloOptWidget(QWidget):
             )
             return None
 
-        model_path = params.get("model_path")
-        if model_path:
-            if os.path.exists(model_path):
-                return model_path
+        if stored_model_path:
+            if os.path.exists(stored_model_path):
+                return stored_model_path
             show_warning(
-                f"Model file not found: {model_path}. "
+                f"Model file not found: {stored_model_path}. "
                 "Please select a model manually."
             )
             return None
@@ -783,14 +790,17 @@ class YoloOptWidget(QWidget):
                 if existing != value:
                     return False
 
-        # Model-path compatibility: new params store the model in the
-        # analysis folder; old params keep the absolute path.
-        if params.get("model_saved_in_analysis_folder"):
+        # Model-path compatibility: new params use a sentinel value for a
+        # model stored in the analysis folder; old params keep the absolute path.
+        stored_model_path = params.get("model_path")
+        if (
+            stored_model_path == MODEL_PATH_IN_ANALYSIS_FOLDER
+            or params.get("model_saved_in_analysis_folder")
+        ):
             return os.path.exists(
                 model_path_at_analysis_folder(self._folder_path)
             )
 
-        stored_model_path = params.get("model_path")
         if stored_model_path and os.path.exists(stored_model_path):
             return stored_model_path == self._model_path
 
@@ -844,10 +854,16 @@ class YoloOptWidget(QWidget):
         save_boxes_csv(
             boxes_csv_path(self._folder_path, image_path), self._boxes
         )
+        stored_model_path = (
+            MODEL_PATH_IN_ANALYSIS_FOLDER
+            if model_saved
+            else self._model_path
+        )
         params = {
             "version": PARAMS_VERSION,
             "image_name": os.path.basename(image_path),
             **self._prediction_params(),
+            "model_path": stored_model_path,
             "model_saved_in_analysis_folder": model_saved,
             "n_jobs": self.n_jobs_slider.value(),
             "exclude_mode": self.exclude_checkbox.isChecked(),
@@ -973,24 +989,12 @@ class YoloOptWidget(QWidget):
             )
 
             if self.refine_with_microsam_checkbox.isChecked() and fused_shapes:
-                try:
-                    fused_shapes, self._sam_predictor = (
-                        _refine_polygons_with_microsam(
-                            image,
-                            fused_shapes,
-                            predictor=self._sam_predictor,
-                            n_jobs=self.n_jobs_slider.value(),
-                        )
-                    )
-                except ImportError as exc:
-                    return {
-                        "cancelled": False,
-                        "error": (
-                            "micro-sam refinement requested, but required dependencies "
-                            "(micro_sam, torch, scikit-image) are not available"
-                        ),
-                        "details": str(exc),
-                    }
+                fused_shapes, self._sam_predictor = _refine_polygons_with_microsam(
+                    image,
+                    fused_shapes,
+                    predictor=self._sam_predictor,
+                    n_jobs=self.n_jobs_slider.value(),
+                )
 
             fused_polys, fused_areas = polygons_to_layer_data(fused_shapes)
 
@@ -1175,23 +1179,12 @@ class YoloOptWidget(QWidget):
                     self.refine_with_microsam_checkbox.isChecked()
                     and fused_shapes
                 ):
-                    try:
-                        fused_shapes, self._sam_predictor = (
-                            _refine_polygons_with_microsam(
-                                image,
-                                fused_shapes,
-                                predictor=self._sam_predictor,
-                                n_jobs=self.n_jobs_slider.value(),
-                            )
-                        )
-                    except ImportError:
-                        return {
-                            "cancelled": False,
-                            "error": (
-                                "micro-sam refinement requested, but required dependencies "
-                                "(micro_sam, torch, scikit-image) are not available"
-                            ),
-                        }
+                    fused_shapes, self._sam_predictor = _refine_polygons_with_microsam(
+                        image,
+                        fused_shapes,
+                        predictor=self._sam_predictor,
+                        n_jobs=self.n_jobs_slider.value(),
+                    )
 
                 fused_polys, _fused_areas = polygons_to_layer_data(
                     fused_shapes
@@ -1477,10 +1470,15 @@ class YoloOptWidget(QWidget):
         )
 
         model_saved = self._ensure_model_in_analysis_folder()
+        stored_model_path = (
+            MODEL_PATH_IN_ANALYSIS_FOLDER
+            if model_saved
+            else self._model_path
+        )
         params = {
             "version": PARAMS_VERSION,
             "image_name": image_name,
-            "model_path": self._model_path,
+            "model_path": stored_model_path,
             "scale_min": self.scales_range.value()[0] / 10.0,
             "scale_max": self.scales_range.value()[1] / 10.0,
             "num_angles": self.num_angles_spin.value(),
